@@ -1,0 +1,2 @@
+# Optional local image QR decoder; text inspection does not need this dependency.
+opencv-python-headless==4.14.0.94
