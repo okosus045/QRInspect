@@ -47,3 +47,5 @@ python -m unittest discover -s tests -v
 32 tests. On Linux/Python 3.12 with OpenCV 4.14.0.94: **31 passed**, one native window smoke test skipped (cloud has no display). Actual image decoding tests use four synthetic PNG fixtures: public demo `.test` URL, fake Wi-Fi configuration, two codes, and blank image. Without OpenCV, 25 tests passed and the six image tests plus GUI smoke test were skipped. Synthetic assets can be regenerated with `python tests/generate_fixtures.py` (optional ReportLab and Pillow only for regeneration). There are no real credentials in the fixtures. Windows/macOS GUI and rendering have not been verified here; CI matrix included.
 
 MIT license for original QRInspect code and fixtures. OpenCV and other independently installed dependencies retain their respective licenses.
+
+Recognizable credential-like hostname markers are hidden as well; unusual hostname syntax prevents automatic full-payload display. Other hostname identity/secret formats may still be visible.

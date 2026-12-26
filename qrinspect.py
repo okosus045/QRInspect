@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 import unicodedata
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, unquote
 
 VERSION='0.1.0'
 MAX_FILE=24*1024*1024
@@ -24,6 +24,7 @@ MAX_PIXELS=16_777_216
 MAX_PAYLOAD=32_768
 MAX_CODES=16
 SECRET_PATTERNS=re.compile(r'(?i)(?:password\s*[:=]|passwd\s*[:=]|api[_-]?key\s*[:=]|token\s*[:=]|secret\s*[:=]|(?:private|secret)\s+key|-----BEGIN [^-]+-----|bearer\s+\S+)')
+HOST_SECRET=re.compile(r'(?i)(?:\b(?:password|passwd|api[_-]?key|token|secret|auth|session)[=_-][^./:]+|gh[pousr]_[A-Za-z0-9_]{12,}|github_pat_[A-Za-z0-9_]{12,}|glpat-[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9_-]{12,})')
 PAYMENTS={'bitcoin','ethereum','lightning','upi','payto','paypal','monero','litecoin','solana','ton','web+pay'}
 CONTACTS={'mailto','tel','sms','smsto','mms','facetime','sip','sips'}
 AUTH={'otpauth','otpauth-migration','webauthn','fido','fido2'}
@@ -77,7 +78,12 @@ def inspect_url(value: str) -> Inspection:
     if not parsed.scheme:out.warnings.append('Protocol-relative URL: the eventual scheme depends on where it is opened.')
     if not host:
         out.warnings.append('No valid host was found.');return out
-    out.fields.append(('Host',printable(host)))
+    secret_host=bool(SECRET_PATTERNS.search(unquote(host)) or HOST_SECRET.search(unquote(host)))
+    if secret_host:
+        out.fields.append(('Host','hidden — recognized credential-like marker'))
+        out.warnings.append('Host contains a credential-like marker; raw hostname and payload hidden.')
+    else:
+        out.fields.append(('Host',printable(host)))
     if port is not None:out.fields.append(('Port',str(port)))
     if port is not None and (parsed.scheme,port) not in {('http',80),('https',443)}:
         out.warnings.append('Non-default port; verify that it is expected.')
@@ -98,14 +104,14 @@ def inspect_url(value: str) -> Inspection:
         out.warnings.append('Numeric-looking host may be interpreted as an IP address by some browsers.')
     elif host.casefold()=='localhost' or host.casefold().endswith(('.localhost','.local')) or '.' not in host.rstrip('.'):
         out.warnings.append('Local or single-label host; not verified.')
-    if 'xn--' in host.casefold() or any(ord(c)>127 for c in host):
+    if not secret_host and ('xn--' in host.casefold() or any(ord(c)>127 for c in host)):
         out.warnings.append('Internationalized host (Unicode/punycode). Similar-looking letters may be confusing.')
         try:
             ascii_host=host.encode('idna').decode('ascii')
             unicode_host=ascii_host.encode('ascii').decode('idna')
             out.fields.extend([('IDNA representation',printable(ascii_host)),('Unicode representation',printable(unicode_host))])
         except UnicodeError:out.warnings.append('Host could not be converted with Python IDNA rules.')
-    elif ip is None and not re.fullmatch(r'[A-Za-z0-9.-]+',host):out.warnings.append('Host contains unusual characters.')
+    elif not secret_host and ip is None and not re.fullmatch(r'[A-Za-z0-9.-]+',host):out.warnings.append('Host contains unusual characters.')
     if parsed.path not in ('','/'):
         out.fields.append(('Path','hidden by default ('+str(len([x for x in parsed.path.split('/') if x]))+' segment(s))'))
     else:out.fields.append(('Path','root'))
@@ -116,7 +122,11 @@ def inspect_url(value: str) -> Inspection:
         out.fields.append(('Fragment','hidden'))
         out.warnings.append('Fragment can contain private tokens or state; not displayed by default.')
     # Only trivial root URLs are safe to display/copy automatically in this UI. No claim of safety.
-    minimal=(parsed.scheme in {'http','https'} and parsed.netloc and parsed.path in ('','/') and
+    # Limit automatic disclosure to ordinary DNS labels or literal IPs; never
+    # automatically reveal a recognized secret marker or unusual authority.
+    normal_host=(ip is not None or all(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?',label)
+                                        for label in host.rstrip('.').split('.')))
+    minimal=(normal_host and not secret_host and not SECRET_PATTERNS.search(value) and parsed.scheme in {'http','https'} and parsed.netloc and parsed.path in ('','/') and
              not parsed.query and not parsed.fragment and '?' not in value and '#' not in value and
              parsed.username is None and parsed.password is None and not controls(value) and
              value==value.strip() and '\\' not in value and '%' not in host)
